@@ -1,0 +1,1 @@
+.gitignore, settings.gradle.kts, build.gradle.kts, gradle.properties, app/build.gradle.kts, app/proguard-rules.pro, .github/workflows/build.yml
