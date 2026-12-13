@@ -1,1 +1,13 @@
-.gitignore, settings.gradle.kts, build.gradle.kts, gradle.properties, app/build.gradle.kts, app/proguard-rules.pro, .github/workflows/build.yml
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.jks
+*.keystore
+secrets.properties
