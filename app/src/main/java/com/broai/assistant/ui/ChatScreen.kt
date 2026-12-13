@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.broai.assistant.ai.GeminiClient
 import com.broai.assistant.data.ApiKeyStore
+import com.broai.assistant.voice.VoiceEngine
 import kotlinx.coroutines.launch
 
 @Composable
@@ -29,9 +30,38 @@ fun ChatScreen() {
         ApiKeyStore(context.applicationContext)
     }
 
+    val voiceEngine = remember {
+        VoiceEngine(context.applicationContext)
+    }
+
+    DisposableEffect(voiceEngine) {
+        onDispose {
+            voiceEngine.release()
+        }
+    }
+
     val gemini = remember { GeminiClient() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+
+    val voicePrefs = remember {
+        context.getSharedPreferences(
+            "bro_voice_settings", 0
+        )
+    }
+
+    var selectedVoice by remember {
+        mutableStateOf(
+            voicePrefs.getString("voice", "MAYA")
+                ?: "MAYA"
+        )
+    }
+
+    var voiceEnabled by remember {
+        mutableStateOf(
+            voicePrefs.getBoolean("enabled", true)
+        )
+    }
 
     var input by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
@@ -41,6 +71,24 @@ fun ChatScreen() {
         mutableStateListOf(
             "Hello Boss! আমি Bro AI।"
         )
+    }
+
+    LaunchedEffect(selectedVoice) {
+        voiceEngine.setVoice(selectedVoice)
+
+        voicePrefs.edit()
+            .putString("voice", selectedVoice)
+            .apply()
+    }
+
+    LaunchedEffect(voiceEnabled) {
+        voicePrefs.edit()
+            .putBoolean("enabled", voiceEnabled)
+            .apply()
+
+        if (!voiceEnabled) {
+            voiceEngine.stop()
+        }
     }
 
     if (showSettings) {
@@ -86,7 +134,10 @@ fun ChatScreen() {
             }
 
             IconButton(
-                onClick = { showSettings = true }
+                onClick = {
+                    voiceEngine.stop()
+                    showSettings = true
+                }
             ) {
                 Icon(
                     Icons.Default.Settings,
@@ -96,7 +147,101 @@ fun ChatScreen() {
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(12.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = Color(0xFF1F2937)
+            )
+        ) {
+
+            Column(
+                modifier = Modifier.padding(12.dp)
+            ) {
+
+                Text(
+                    text = "AI Voice",
+                    color = Color(0xFF00E5FF),
+                    fontSize = 16.sp
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement =
+                        Arrangement.spacedBy(8.dp)
+                ) {
+
+                    FilterChip(
+                        selected = selectedVoice == "MAYA",
+                        onClick = {
+                            voiceEngine.stop()
+                            selectedVoice = "MAYA"
+                        },
+                        label = { Text("MAYA") }
+                    )
+
+                    FilterChip(
+                        selected = selectedVoice == "BRO",
+                        onClick = {
+                            voiceEngine.stop()
+                            selectedVoice = "BRO"
+                        },
+                        label = { Text("BRO") }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment =
+                        Alignment.CenterVertically
+                ) {
+
+                    Text(
+                        text = "Voice Reply",
+                        color = Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Switch(
+                        checked = voiceEnabled,
+                        onCheckedChange = {
+                            voiceEnabled = it
+                        }
+                    )
+                }
+
+                Row(
+                    horizontalArrangement =
+                        Arrangement.spacedBy(8.dp)
+                ) {
+
+                    TextButton(
+                        onClick = {
+                            voiceEngine.setVoice(
+                                selectedVoice
+                            )
+
+                            voiceEngine.speak(
+                                "হ্যালো Boss, আমি $selectedVoice। তুমি কেমন আছো?"
+                            )
+                        }
+                    ) {
+                        Text("Test Voice")
+                    }
+
+                    TextButton(
+                        onClick = {
+                            voiceEngine.stop()
+                        }
+                    ) {
+                        Text("Stop")
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
 
         LazyColumn(
             state = listState,
@@ -130,6 +275,7 @@ fun ChatScreen() {
                 verticalAlignment =
                     Alignment.CenterVertically
             ) {
+
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     color = Color(0xFF00E5FF),
@@ -154,7 +300,7 @@ fun ChatScreen() {
             IconButton(
                 onClick = {
                     messages.add(
-                        "Bro AI: Voice setup pending"
+                        "Bro AI: Microphone setup pending"
                     )
                 }
             ) {
@@ -186,12 +332,15 @@ fun ChatScreen() {
                             showSettings = true
                         } else {
 
+                            voiceEngine.stop()
+
                             messages.add("You: $question")
                             input = ""
                             isLoading = true
 
                             scope.launch {
                                 try {
+
                                     val answer = gemini.ask(
                                         keyStore.getApiKey(),
                                         question
@@ -200,6 +349,19 @@ fun ChatScreen() {
                                     messages.add(
                                         "Bro AI: $answer"
                                     )
+
+                                    if (voiceEnabled &&
+                                        !showSettings
+                                    ) {
+                                        voiceEngine.setVoice(
+                                            selectedVoice
+                                        )
+
+                                        voiceEngine.speak(
+                                            answer
+                                        )
+                                    }
+
                                 } finally {
                                     isLoading = false
                                 }
