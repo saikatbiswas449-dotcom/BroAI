@@ -25,11 +25,13 @@ import com.broai.assistant.data.ApiKeyStore
 import com.broai.assistant.voice.VoiceEngine
 import com.broai.assistant.voice.SpeechEngine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun ChatScreen() {
 
     val context = LocalContext.current
+
     val keyStore = remember {
         ApiKeyStore(context.applicationContext)
     }
@@ -46,31 +48,29 @@ fun ChatScreen() {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val voicePrefs = remember {
+    val prefs = remember {
         context.getSharedPreferences(
             "bro_voice_settings", 0
         )
     }
 
+    val cyan = Color(0xFF00E5FF)
+
     var selectedVoice by remember {
         mutableStateOf(
-            voicePrefs.getString(
-                "voice", "MAYA"
-            ) ?: "MAYA"
+            prefs.getString("voice", "MAYA") ?: "MAYA"
         )
     }
 
     var language by remember {
         mutableStateOf(
-            voicePrefs.getString(
-                "language", "bn-IN"
-            ) ?: "bn-IN"
+            prefs.getString("language", "bn-IN") ?: "bn-IN"
         )
     }
 
     var voiceEnabled by remember {
         mutableStateOf(
-            voicePrefs.getBoolean("enabled", true)
+            prefs.getBoolean("enabled", true)
         )
     }
 
@@ -95,19 +95,20 @@ fun ChatScreen() {
 
     LaunchedEffect(selectedVoice) {
         voiceEngine.setVoice(selectedVoice)
-        voicePrefs.edit()
+
+        prefs.edit()
             .putString("voice", selectedVoice)
             .apply()
     }
 
     LaunchedEffect(language) {
-        voicePrefs.edit()
+        prefs.edit()
             .putString("language", language)
             .apply()
     }
 
     LaunchedEffect(voiceEnabled) {
-        voicePrefs.edit()
+        prefs.edit()
             .putBoolean("enabled", voiceEnabled)
             .apply()
 
@@ -116,7 +117,9 @@ fun ChatScreen() {
         }
     }
 
-    fun sendMessage(question: String) {
+    fun sendMessage(rawQuestion: String) {
+
+        val question = rawQuestion.trim()
 
         if (
             question.isBlank() ||
@@ -146,9 +149,14 @@ fun ChatScreen() {
                 messages.add("Bro AI: $answer")
 
                 if (voiceEnabled && !showSettings) {
+
                     voiceEngine.setVoice(selectedVoice)
                     voiceEngine.speak(answer)
                 }
+
+            } catch (e: CancellationException) {
+
+                throw e
 
             } catch (e: Exception) {
 
@@ -157,6 +165,7 @@ fun ChatScreen() {
                 )
 
             } finally {
+
                 isLoading = false
             }
         }
@@ -165,8 +174,8 @@ fun ChatScreen() {
     fun startVoice() {
 
         if (
-            isLoading ||
             speechBusy ||
+            isLoading ||
             showSettings
         ) return
 
@@ -197,6 +206,7 @@ fun ChatScreen() {
             },
 
             onListening = { listening ->
+
                 isListening = listening
             }
         )
@@ -208,8 +218,11 @@ fun ChatScreen() {
         ) { granted ->
 
             if (granted) {
+
                 startVoice()
+
             } else {
+
                 messages.add(
                     "Bro AI: Microphone Permission প্রয়োজন।"
                 )
@@ -230,6 +243,7 @@ fun ChatScreen() {
     LaunchedEffect(messages.size) {
 
         if (messages.isNotEmpty()) {
+
             listState.animateScrollToItem(
                 messages.lastIndex
             )
@@ -253,7 +267,7 @@ fun ChatScreen() {
 
                 Text(
                     text = "BRO AI",
-                    color = Color(0xFF00E5FF),
+                    color = cyan,
                     fontSize = 30.sp
                 )
 
@@ -279,7 +293,7 @@ fun ChatScreen() {
                 Icon(
                     Icons.Default.Settings,
                     contentDescription = "Settings",
-                    tint = Color(0xFF00E5FF)
+                    tint = cyan
                 )
             }
         }
@@ -299,7 +313,7 @@ fun ChatScreen() {
 
                 Text(
                     text = "AI Voice",
-                    color = Color(0xFF00E5FF),
+                    color = cyan,
                     fontSize = 16.sp
                 )
 
@@ -334,21 +348,27 @@ fun ChatScreen() {
 
                     FilterChip(
                         selected = language == "bn-IN",
-                        onClick = { language = "bn-IN" },
+                        onClick = {
+                            language = "bn-IN"
+                        },
                         enabled = !speechBusy,
                         label = { Text("বাংলা") }
                     )
 
                     FilterChip(
                         selected = language == "hi-IN",
-                        onClick = { language = "hi-IN" },
+                        onClick = {
+                            language = "hi-IN"
+                        },
                         enabled = !speechBusy,
                         label = { Text("हिंदी") }
                     )
 
                     FilterChip(
                         selected = language == "en-IN",
-                        onClick = { language = "en-IN" },
+                        onClick = {
+                            language = "en-IN"
+                        },
                         enabled = !speechBusy,
                         label = { Text("English") }
                     )
@@ -376,7 +396,7 @@ fun ChatScreen() {
                 Row {
 
                     TextButton(
-                        enabled = !speechBusy,
+                        enabled = !speechBusy && !isLoading,
                         onClick = {
 
                             voiceEngine.setVoice(
@@ -452,7 +472,7 @@ fun ChatScreen() {
 
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
-                    color = Color(0xFF00E5FF),
+                    color = cyan,
                     strokeWidth = 2.dp
                 )
 
@@ -470,7 +490,7 @@ fun ChatScreen() {
                         else ->
                             "Bro AI is thinking..."
                     },
-                    color = Color(0xFF00E5FF)
+                    color = cyan
                 )
             }
 
@@ -522,13 +542,15 @@ fun ChatScreen() {
                     tint = if (speechBusy)
                         Color.Red
                     else
-                        Color(0xFF00E5FF)
+                        cyan
                 )
             }
 
             OutlinedTextField(
                 value = input,
-                onValueChange = { input = it },
+                onValueChange = {
+                    input = it
+                },
                 modifier = Modifier.weight(1f),
                 placeholder = {
                     Text("Ask Bro AI...")
@@ -538,39 +560,14 @@ fun ChatScreen() {
             IconButton(
                 enabled = !isLoading && !speechBusy,
                 onClick = {
-                    sendMessage(input.trim())
+                    sendMessage(input)
                 }
             ) {
 
                 Icon(
                     Icons.Default.Send,
                     contentDescription = "Send",
-                    tint = Color(0xFF00E5FF)
-                )
-            }
-        }
-    }
-}                                     voiceEngine.setVoice(
-                                            selectedVoice
-                                        )
-
-                                        voiceEngine.speak(
-                                            answer
-                                        )
-                                    }
-
-                                } finally {
-                                    isLoading = false
-                                }
-                            }
-                        }
-                    }
-                }
-            ) {
-                Icon(
-                    Icons.Default.Send,
-                    contentDescription = "Send",
-                    tint = Color(0xFF00E5FF)
+                    tint = cyan
                 )
             }
         }
