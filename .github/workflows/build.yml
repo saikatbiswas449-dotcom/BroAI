@@ -39,6 +39,22 @@ jobs:
             -o app/libs/sherpa-onnx.aar
           unzip -t app/libs/sherpa-onnx.aar
 
+      - name: Download Whisper Model
+        run: |
+          mkdir -p app/src/main/assets/whisper
+          curl -fL --retry 3 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2" \
+            -o /tmp/whisper.tar.bz2
+
+          tar -xjf /tmp/whisper.tar.bz2 \
+            -C app/src/main/assets/whisper \
+            --strip-components=1 \
+            sherpa-onnx-whisper-tiny/tiny-encoder.int8.onnx \
+            sherpa-onnx-whisper-tiny/tiny-decoder.int8.onnx \
+            sherpa-onnx-whisper-tiny/tiny-tokens.txt
+
+          ls -lh app/src/main/assets/whisper
+
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 
@@ -48,4 +64,3 @@ jobs:
           name: BroAI-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          
