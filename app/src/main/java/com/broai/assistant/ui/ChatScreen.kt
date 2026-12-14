@@ -1,7 +1,10 @@
+
 package com.broai.assistant.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -24,8 +27,12 @@ import com.broai.assistant.ai.GeminiClient
 import com.broai.assistant.data.ApiKeyStore
 import com.broai.assistant.voice.VoiceEngine
 import com.broai.assistant.voice.SpeechEngine
+import com.broai.assistant.control.PhoneControlEngine
+import com.broai.assistant.accessibility.BroAccessibilityService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import java.util.Locale
 
 @Composable
 fun ChatScreen() {
@@ -44,6 +51,10 @@ fun ChatScreen() {
         SpeechEngine(context)
     }
 
+    val phoneControl = remember {
+        PhoneControlEngine(context)
+    }
+
     val gemini = remember { GeminiClient() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -55,6 +66,7 @@ fun ChatScreen() {
     }
 
     val cyan = Color(0xFF00E5FF)
+    val green = Color(0xFF4ADE80)
 
     var selectedVoice by remember {
         mutableStateOf(
@@ -74,6 +86,18 @@ fun ChatScreen() {
         )
     }
 
+    var controlEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean("phone_control", false)
+        )
+    }
+
+    var accessibilityConnected by remember {
+        mutableStateOf(
+            BroAccessibilityService.isConnected()
+        )
+    }
+
     var input by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
@@ -87,13 +111,26 @@ fun ChatScreen() {
     }
 
     DisposableEffect(voiceEngine, speechEngine) {
+
         onDispose {
             speechEngine.release()
             voiceEngine.release()
         }
     }
 
+    LaunchedEffect(Unit) {
+
+        while (true) {
+
+            accessibilityConnected =
+                BroAccessibilityService.isConnected()
+
+            delay(1000)
+        }
+    }
+
     LaunchedEffect(selectedVoice) {
+
         voiceEngine.setVoice(selectedVoice)
 
         prefs.edit()
@@ -102,18 +139,132 @@ fun ChatScreen() {
     }
 
     LaunchedEffect(language) {
+
         prefs.edit()
             .putString("language", language)
             .apply()
     }
 
     LaunchedEffect(voiceEnabled) {
+
         prefs.edit()
             .putBoolean("enabled", voiceEnabled)
             .apply()
 
         if (!voiceEnabled) {
             voiceEngine.stop()
+        }
+    }
+
+    LaunchedEffect(controlEnabled) {
+
+        prefs.edit()
+            .putBoolean(
+                "phone_control",
+                controlEnabled
+            )
+            .apply()
+    }
+
+    fun reply(answer: String) {
+
+        messages.add("Bro AI: $answer")
+
+        if (voiceEnabled && !showSettings) {
+
+            voiceEngine.setVoice(selectedVoice)
+            voiceEngine.speak(answer)
+        }
+    }
+
+    fun openAccessibilitySettings() {
+
+        try {
+
+            val intent = Intent(
+                AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS
+            )
+
+            context.startActivity(intent)
+
+        } catch (e: Exception) {
+
+            reply(
+                "Boss, Accessibility Settings খুলতে পারলাম না।"
+            )
+        }
+    }
+
+    fun executeAccessibility(
+        command: String
+    ): String? {
+
+        val text = command
+            .lowercase(Locale.ROOT)
+            .trim()
+            .trimEnd('.', '।', '?', '!')
+
+        val action = when (text) {
+
+            "হোমে যাও",
+            "হোম স্ক্রিনে যাও",
+            "go home",
+            "home",
+            "होम पर जाओ" -> "home"
+
+            "পিছনে যাও",
+            "ব্যাক করো",
+            "go back",
+            "back",
+            "वापस जाओ" -> "back"
+
+            "রিসেন্ট অ্যাপ খোলো",
+            "recent apps",
+            "open recent apps" -> "recent"
+
+            "নোটিফিকেশন দেখাও",
+            "open notifications",
+            "show notifications" -> "notifications"
+
+            else -> return null
+        }
+
+        val service =
+            BroAccessibilityService.getInstance()
+
+        if (service == null) {
+
+            return "Boss, আগে Accessibility Permission চালু করো।"
+        }
+
+        val success = try {
+
+            when (action) {
+
+                "home" -> service.goHome()
+
+                "back" -> service.goBack()
+
+                "recent" -> service.openRecentApps()
+
+                "notifications" ->
+                    service.openNotifications()
+
+                else -> false
+            }
+
+        } catch (e: Exception) {
+
+            false
+        }
+
+        return if (success) {
+
+            "ঠিক আছে Boss, নির্দেশ পালন করেছি।"
+
+        } else {
+
+            "দুঃখিত Boss, কাজটি করতে পারলাম না।"
         }
     }
 
@@ -127,18 +278,96 @@ fun ChatScreen() {
             speechBusy
         ) return
 
-        if (!keyStore.hasApiKey()) {
-            showSettings = true
-            return
-        }
-
         voiceEngine.stop()
 
         messages.add("You: $question")
         input = ""
+
+        if (controlEnabled) {
+
+            val normalized = question
+                .lowercase(Locale.ROOT)
+                .trim()
+                .trimEnd('.', '।', '?', '!')
+
+            val safeCommands = setOf(
+
+                "ইউটিউব খোলো",
+                "ইউটিউব খুলে দাও",
+                "youtube খোলো",
+                "open youtube",
+
+                "হোয়াটসঅ্যাপ খোলো",
+                "হোয়াটসঅ্যাপ খুলে দাও",
+                "হোয়াটসঅ্যাপ খোলো",
+                "whatsapp খোলো",
+                "open whatsapp",
+
+                "ক্রোম খোলো",
+                "chrome খোলো",
+                "open chrome",
+
+                "আওয়াজ বাড়াও",
+                "আওয়াজ বাড়াও",
+                "ভলিউম বাড়াও",
+                "ভলিউম বাড়াও",
+                "volume up",
+                "increase volume",
+
+                "আওয়াজ কমাও",
+                "আওয়াজ কমাও",
+                "ভলিউম কমাও",
+                "volume down",
+                "decrease volume",
+
+                "ব্যাটারি কত",
+                "ব্যাটারি কত আছে",
+                "চার্জ কত",
+                "চার্জ কত আছে",
+                "battery status",
+                "battery percentage",
+
+                "সেটিংস খোলো",
+                "open settings",
+
+                "यूट्यूब खोलो",
+                "क्रोम खोलो",
+                "आवाज बढ़ाओ",
+                "आवाज कम करो",
+                "बैटरी कितनी"
+            )
+
+            val localAnswer = try {
+
+                executeAccessibility(question)
+                    ?: if (normalized in safeCommands) {
+                        phoneControl.execute(normalized)
+                    } else {
+                        null
+                    }
+
+            } catch (e: Exception) {
+
+                "Boss, ফোনের কাজটি সম্পূর্ণ করতে পারলাম না।"
+            }
+
+            if (localAnswer != null) {
+
+                reply(localAnswer)
+                return
+            }
+        }
+
+        if (!keyStore.hasApiKey()) {
+
+            showSettings = true
+            return
+        }
+
         isLoading = true
 
         scope.launch {
+
             try {
 
                 val answer = gemini.ask(
@@ -146,13 +375,7 @@ fun ChatScreen() {
                     question
                 )
 
-                messages.add("Bro AI: $answer")
-
-                if (voiceEnabled && !showSettings) {
-
-                    voiceEngine.setVoice(selectedVoice)
-                    voiceEngine.speak(answer)
-                }
+                reply(answer)
 
             } catch (e: CancellationException) {
 
@@ -253,7 +476,7 @@ fun ChatScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
+            .padding(12.dp)
     ) {
 
         Row(
@@ -298,7 +521,7 @@ fun ChatScreen() {
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -308,7 +531,7 @@ fun ChatScreen() {
         ) {
 
             Column(
-                modifier = Modifier.padding(12.dp)
+                modifier = Modifier.padding(10.dp)
             ) {
 
                 Text(
@@ -412,7 +635,7 @@ fun ChatScreen() {
                                     "Hello Boss, I am $selectedVoice."
 
                                 else ->
-                                    "হ্যালো Boss, আমি $selectedVoice।"
+                                    "হ্যালো Boss, আমি $selectedVoice। বলো, তোমার জন্য কী করতে পারি?"
                             }
 
                             voiceEngine.speak(sample)
@@ -432,13 +655,78 @@ fun ChatScreen() {
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = Color(0xFF1F2937)
+            )
+        ) {
+
+            Column(
+                modifier = Modifier.padding(10.dp)
+            ) {
+
+                Row(
+                    verticalAlignment =
+                        Alignment.CenterVertically
+                ) {
+
+                    Text(
+                        text = "Phone Control",
+                        color = cyan,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Switch(
+                        checked = controlEnabled,
+                        onCheckedChange = {
+                            controlEnabled = it
+                        }
+                    )
+                }
+
+                Row(
+                    verticalAlignment =
+                        Alignment.CenterVertically
+                ) {
+
+                    Text(
+                        text = if (accessibilityConnected)
+                            "Accessibility Connected"
+                        else
+                            "Accessibility Off",
+
+                        color = if (accessibilityConnected)
+                            green
+                        else
+                            Color.Gray,
+
+                        fontSize = 12.sp,
+
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    TextButton(
+                        onClick = {
+                            openAccessibilitySettings()
+                        }
+                    ) {
+
+                        Text("Permission")
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
 
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f),
             verticalArrangement =
-                Arrangement.spacedBy(12.dp)
+                Arrangement.spacedBy(10.dp)
         ) {
 
             items(messages) { message ->
@@ -457,7 +745,7 @@ fun ChatScreen() {
                     Text(
                         text = message,
                         color = Color.White,
-                        modifier = Modifier.padding(16.dp)
+                        modifier = Modifier.padding(12.dp)
                     )
                 }
             }
@@ -516,60 +804,4 @@ fun ChatScreen() {
 
                         val permission =
                             context.checkSelfPermission(
-                                Manifest.permission.RECORD_AUDIO
-                            )
-
-                        if (
-                            permission ==
-                            PackageManager.PERMISSION_GRANTED
-                        ) {
-
-                            startVoice()
-
-                        } else {
-
-                            permissionLauncher.launch(
-                                Manifest.permission.RECORD_AUDIO
-                            )
-                        }
-                    }
-                }
-            ) {
-
-                Icon(
-                    Icons.Default.Mic,
-                    contentDescription = "Microphone",
-                    tint = if (speechBusy)
-                        Color.Red
-                    else
-                        cyan
-                )
-            }
-
-            OutlinedTextField(
-                value = input,
-                onValueChange = {
-                    input = it
-                },
-                modifier = Modifier.weight(1f),
-                placeholder = {
-                    Text("Ask Bro AI...")
-                }
-            )
-
-            IconButton(
-                enabled = !isLoading && !speechBusy,
-                onClick = {
-                    sendMessage(input)
-                }
-            ) {
-
-                Icon(
-                    Icons.Default.Send,
-                    contentDescription = "Send",
-                    tint = cyan
-                )
-            }
-        }
-    }
-}
+                                Manifest.p
