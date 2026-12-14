@@ -1,3 +1,4 @@
+
 package com.broai.assistant.voice
 
 import android.content.Context
@@ -93,7 +94,7 @@ class VoiceEngine(context: Context) {
 
                 ensureActive()
 
-                playAudio(audio)
+                playAudio(audio, cleanText)
 
             } catch (e: CancellationException) {
 
@@ -121,12 +122,52 @@ class VoiceEngine(context: Context) {
         voiceName: String
     ): ByteArray {
 
+        val voiceStyle = if (
+            voiceName == "Sulafat"
+        ) {
+            """
+            Speak in a sweet, soft, warm and
+            caring feminine voice.
+
+            Use a gentle smile in your voice.
+            Sound natural, expressive and friendly.
+            Speak with a relaxed conversational pace,
+            soft intonation and clear pronunciation.
+
+            Use natural pauses and subtle emotions.
+            Avoid robotic speech, exaggerated emotion
+            and unnecessary dramatic expressions.
+
+            For Bengali, use natural Indian Bengali
+            pronunciation with a gentle West Bengal
+            conversational accent.
+
+            For Hindi and English, speak naturally
+            with clear pronunciation.
+
+            Read only the supplied text.
+            """.trimIndent()
+        } else {
+            """
+            Speak in a warm, calm, friendly
+            masculine voice.
+
+            Sound confident, natural and helpful.
+            Use clear pronunciation, gentle emotion
+            and a relaxed conversational pace.
+
+            Use natural Indian Bengali pronunciation
+            for Bengali text and clear natural
+            pronunciation for Hindi and English.
+
+            Avoid robotic speech.
+            Read only the supplied text.
+            """.trimIndent()
+        }
+
         val style = JSONObject()
             .put("type", "speech_metadata")
-            .put(
-                "style",
-                "Warm, natural, friendly, calm, clear pronunciation and gentle conversational pace."
-            )
+            .put("style", voiceStyle)
 
         val content = JSONObject()
             .put("type", "text")
@@ -264,7 +305,10 @@ class VoiceEngine(context: Context) {
         }
     }
 
-    private fun playAudio(audio: ByteArray) {
+    private fun playAudio(
+        audio: ByteArray,
+        fallbackText: String
+    ) {
 
         if (released) return
 
@@ -310,14 +354,13 @@ class VoiceEngine(context: Context) {
             media.setOnErrorListener { _, _, _ ->
 
                 if (player === media) {
-                    clearPlayer()
-                }
 
-                Toast.makeText(
-                    appContext,
-                    "Voice playback error",
-                    Toast.LENGTH_SHORT
-                ).show()
+                    clearPlayer()
+
+                    if (!released) {
+                        speakOffline(fallbackText)
+                    }
+                }
 
                 true
             }
@@ -357,14 +400,16 @@ class VoiceEngine(context: Context) {
             return
         }
 
-        tts.setPitch(
-            if (selectedVoice == "MAYA")
-                1.02f
-            else
-                0.94f
-        )
+        if (selectedVoice == "MAYA") {
 
-        tts.setSpeechRate(0.85f)
+            tts.setPitch(1.10f)
+            tts.setSpeechRate(0.88f)
+
+        } else {
+
+            tts.setPitch(0.92f)
+            tts.setSpeechRate(0.90f)
+        }
 
         tts.speak(
             text,
