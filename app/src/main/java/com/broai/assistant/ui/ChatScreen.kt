@@ -4,6 +4,7 @@ package com.broai.assistant.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +28,7 @@ import com.broai.assistant.ai.GeminiClient
 import com.broai.assistant.data.ApiKeyStore
 import com.broai.assistant.voice.VoiceEngine
 import com.broai.assistant.voice.SpeechEngine
+import com.broai.assistant.voice.BackgroundVoiceService
 import com.broai.assistant.control.PhoneControlEngine
 import com.broai.assistant.accessibility.BroAccessibilityService
 import kotlinx.coroutines.launch
@@ -44,7 +46,9 @@ fun ChatScreen() {
     val gemini = remember { GeminiClient() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val prefs = remember { context.getSharedPreferences("bro_voice_settings", 0) }
+    val prefs = remember {
+        context.getSharedPreferences("bro_voice_settings", 0)
+    }
 
     val cyan = Color(0xFF00E5FF)
     val green = Color(0xFF4ADE80)
@@ -71,9 +75,14 @@ fun ChatScreen() {
     var isLoading by remember { mutableStateOf(false) }
     var isListening by remember { mutableStateOf(false) }
     var speechBusy by remember { mutableStateOf(false) }
+    var backgroundRequested by remember { mutableStateOf(false) }
 
     val messages = remember {
         mutableStateListOf("Hello Boss! আমি Bro AI।")
+    }
+
+    val serviceIntent = remember {
+        Intent(context, BackgroundVoiceService::class.java)
     }
 
     DisposableEffect(voiceEngine, speechEngine) {
@@ -108,6 +117,71 @@ fun ChatScreen() {
         prefs.edit().putBoolean("phone_control", controlEnabled).apply()
     }
 
+// END OF PART 1
+
+    fun stopBackground() {
+        context.stopService(serviceIntent)
+        backgroundRequested = false
+    }
+
+    fun startBackground() {
+        if (context.checkSelfPermission(
+                Manifest.permission.RECORD_AUDIO
+            ) != PackageManager.PERMISSION_GRANTED
+        ) return
+
+        speechEngine.release()
+        voiceEngine.stop()
+        speechBusy = false
+        isListening = false
+
+        try {
+            prefs.edit()
+                .putString("voice", selectedVoice)
+                .putString("language", language)
+                .putBoolean("enabled", voiceEnabled)
+                .putBoolean("phone_control", controlEnabled)
+                .apply()
+
+            context.startForegroundService(serviceIntent)
+            backgroundRequested = true
+            messages.add("Bro AI: Check Background Voice notification.")
+        } catch (e: Exception) {
+            backgroundRequested = false
+            messages.add("Bro AI: Background Voice চালু হয়নি।")
+        }
+    }
+
+    val notificationPermission =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) startBackground()
+            else messages.add("Bro AI: Notification Permission প্রয়োজন।")
+        }
+
+    fun checkNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        } else {
+            startBackground()
+        }
+    }
+
+    val backgroundPermission =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) checkNotificationPermission()
+            else messages.add("Bro AI: Microphone Permission প্রয়োজন।")
+        }
+
     fun reply(answer: String) {
         messages.add("Bro AI: $answer")
         if (voiceEnabled && !showSettings) {
@@ -128,100 +202,74 @@ fun ChatScreen() {
 
     fun executeLocalCommand(command: String): String? {
         val text = command.lowercase(Locale.ROOT)
-            .trim().trimEnd('.', '।', '!').trim()
+            .trim().trimEnd('.', '।', '!', '?').trim()
 
         val action = when (text) {
             "হোমে যাও", "হোম স্ক্রিনে যাও",
             "go home", "होम पर जाओ" -> "home"
-
             "পিছনে যাও", "ব্যাক করো",
             "go back", "वापस जाओ" -> "back"
-
             "রিসেন্ট অ্যাপ খোলো",
             "open recent apps" -> "recent"
-
             "নোটিফিকেশন দেখাও",
             "open notifications",
             "show notifications" -> "notifications"
-
+            "নিচে স্ক্রল করো", "scroll down" -> "down"
+            "উপরে স্ক্রল করো", "scroll up" -> "up"
             else -> null
         }
 
         if (action != null) {
             val service = BroAccessibilityService.getInstance()
-                ?: return "Boss, আগে Accessibility Permission চালু করো।"
+                ?: return "Boss, Accessibility Permission চালু করো।"
 
             val success = when (action) {
                 "home" -> service.goHome()
                 "back" -> service.goBack()
                 "recent" -> service.openRecentApps()
                 "notifications" -> service.openNotifications()
+                "down" -> service.scrollDown()
+                "up" -> service.scrollUp()
                 else -> false
             }
 
-            return if (success) {
-                "ঠিক আছে Boss, নির্দেশ পালন করেছি।"
-            } else {
-                "Boss, কাজটি করতে পারলাম না।"
-            }
+            return if (success) "ঠিক আছে Boss।"
+            else "Boss, কাজটি করতে পারলাম না।"
         }
 
         val safeCommands = setOf(
-            "ইউটিউব খোলো",
-            "ইউটিউব খুলে দাও",
-            "youtube খোলো",
-            "open youtube",
-            "হোয়াটসঅ্যাপ খোলো",
-            "হোয়াটসঅ্যাপ খুলে দাও",
-            "হোয়াটসঅ্যাপ খোলো",
-            "whatsapp খোলো",
-            "open whatsapp",
-            "ক্রোম খোলো",
-            "chrome খোলো",
-            "open chrome",
-            "আওয়াজ বাড়াও",
-            "আওয়াজ বাড়াও",
-            "ভলিউম বাড়াও",
-            "ভলিউম বাড়াও",
-            "volume up",
-            "increase volume",
-            "আওয়াজ কমাও",
-            "আওয়াজ কমাও",
-            "ভলিউম কমাও",
-            "volume down",
-            "decrease volume",
-            "ব্যাটারি কত",
-            "ব্যাটারি কত আছে",
-            "চার্জ কত",
-            "চার্জ কত আছে",
-            "battery status",
-            "battery percentage",
-            "সেটিংস খোলো",
-            "open settings",
-            "यूट्यूब खोलो",
-            "क्रोम खोलो",
-            "आवाज बढ़ाओ",
-            "आवाज कम करो",
-            "बैटरी कितनी"
+            "ইউটিউব খোলো", "ইউটিউব খুলে দাও",
+            "youtube খোলো", "open youtube",
+            "হোয়াটসঅ্যাপ খোলো", "হোয়াটসঅ্যাপ খুলে দাও",
+            "হোয়াটসঅ্যাপ খোলো", "whatsapp খোলো",
+            "open whatsapp", "ক্রোম খোলো",
+            "chrome খোলো", "open chrome",
+            "আওয়াজ বাড়াও", "আওয়াজ বাড়াও",
+            "ভলিউম বাড়াও", "ভলিউম বাড়াও",
+            "volume up", "increase volume",
+            "আওয়াজ কমাও", "আওয়াজ কমাও",
+            "ভলিউম কমাও", "volume down",
+            "decrease volume", "ব্যাটারি কত",
+            "ব্যাটারি কত আছে", "চার্জ কত",
+            "চার্জ কত আছে", "battery status",
+            "battery percentage", "সেটিংস খোলো",
+            "open settings", "यूट्यूब खोलो",
+            "क्रोम खोलो", "आवाज बढ़ाओ",
+            "आवाज कम करो", "बैटरी कितनी"
         )
 
-        return if (text.trimEnd('?').trim() in setOf(
-                "ব্যাটারি কত", "ব্যাটারি কত আছে",
-                "চার্জ কত", "চার্জ কত আছে"
-            )
-        ) {
-            phoneControl.execute(text.trimEnd('?').trim())
-        } else if (text in safeCommands) {
+        return if (text in safeCommands) {
             phoneControl.execute(text)
-        } else {
-            null
-        }
+        } else null
     }
+
+// END OF PART 2
 
     fun sendMessage(rawQuestion: String) {
         val question = rawQuestion.trim()
         if (question.isBlank() || isLoading || speechBusy) return
 
+        stopBackground()
         voiceEngine.stop()
         messages.add("You: $question")
         input = ""
@@ -248,12 +296,14 @@ fun ChatScreen() {
 
         scope.launch {
             try {
-                val answer = gemini.ask(keyStore.getApiKey(), question)
+                val answer = gemini.ask(
+                    keyStore.getApiKey(), question
+                )
                 reply(answer)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                messages.add("Bro AI: উত্তর পাওয়া যায়নি। আবার চেষ্টা করো।")
+                messages.add("Bro AI: উত্তর পাওয়া যায়নি।")
             } finally {
                 isLoading = false
             }
@@ -263,38 +313,42 @@ fun ChatScreen() {
     fun startVoice() {
         if (speechBusy || isLoading || showSettings) return
 
+        stopBackground()
         voiceEngine.stop()
         speechBusy = true
         isListening = true
 
-        speechEngine.startListening(
-            language = language,
-            onResult = { text ->
-                speechBusy = false
-                isListening = false
-                input = text
-                sendMessage(text)
-            },
-            onError = { error ->
-                speechBusy = false
-                isListening = false
-                messages.add("Bro AI: $error")
-            },
-            onListening = { listening ->
-                isListening = listening
-            }
-        )
-    }
+        scope.launch {
+            delay(600)
+            if (!speechBusy || showSettings) return@launch
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            startVoice()
-        } else {
-            messages.add("Bro AI: Microphone Permission প্রয়োজন।")
+            speechEngine.startListening(
+                language = language,
+                onResult = { text ->
+                    speechBusy = false
+                    isListening = false
+                    input = text
+                    sendMessage(text)
+                },
+                onError = { error ->
+                    speechBusy = false
+                    isListening = false
+                    messages.add("Bro AI: $error")
+                },
+                onListening = { listening ->
+                    isListening = listening
+                }
+            )
         }
     }
+
+    val permissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) startVoice()
+            else messages.add("Bro AI: Microphone Permission প্রয়োজন।")
+        }
 
     if (showSettings) {
         SettingsScreen(onBack = { showSettings = false })
@@ -303,7 +357,7 @@ fun ChatScreen() {
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            listState.animateScrollToItem(messages.size + 2)
         }
     }
 
@@ -324,6 +378,7 @@ fun ChatScreen() {
             }
 
             IconButton(onClick = {
+                stopBackground()
                 speechEngine.release()
                 voiceEngine.stop()
                 speechBusy = false
@@ -334,140 +389,233 @@ fun ChatScreen() {
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = cardColor)
-        ) {
-            Column(modifier = Modifier.padding(10.dp)) {
-                Text("AI Voice", color = cyan, fontSize = 16.sp)
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = selectedVoice == "MAYA",
-                        onClick = {
-                            voiceEngine.stop()
-                            selectedVoice = "MAYA"
-                        },
-                        label = { Text("MAYA") }
-                    )
-                    FilterChip(
-                        selected = selectedVoice == "BRO",
-                        onClick = {
-                            voiceEngine.stop()
-                            selectedVoice = "BRO"
-                        },
-                        label = { Text("BRO") }
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = language == "bn-IN",
-                        onClick = { language = "bn-IN" },
-                        enabled = !speechBusy,
-                        label = { Text("বাংলা") }
-                    )
-                    FilterChip(
-                        selected = language == "hi-IN",
-                        onClick = { language = "hi-IN" },
-                        enabled = !speechBusy,
-                        label = { Text("हिंदी") }
-                    )
-                    FilterChip(
-                        selected = language == "en-IN",
-                        onClick = { language = "en-IN" },
-                        enabled = !speechBusy,
-                        label = { Text("English") }
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Voice Reply",
-                        color = Color.White,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = voiceEnabled,
-                        onCheckedChange = { voiceEnabled = it }
-                    )
-                }
-
-                Row {
-                    TextButton(
-                        enabled = !speechBusy && !isLoading,
-                        onClick = {
-                            voiceEngine.setVoice(selectedVoice)
-                            val sample = when (language) {
-                                "hi-IN" -> "नमस्ते बॉस, मैं $selectedVoice हूँ।"
-                                "en-IN" -> "Hello Boss, I am $selectedVoice."
-                                else -> "হ্যালো Boss, আমি $selectedVoice। বলো, তোমার জন্য কী করতে পারি?"
-                            }
-                            voiceEngine.speak(sample)
-                        }
-                    ) {
-                        Text("Test Voice")
-                    }
-
-                    TextButton(onClick = { voiceEngine.stop() }) {
-                        Text("Stop")
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = cardColor)
-        ) {
-            Column(modifier = Modifier.padding(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Phone Control",
-                        color = cyan,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = controlEnabled,
-                        onCheckedChange = { controlEnabled = it }
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = if (accessibilityConnected)
-                            "Accessibility Connected"
-                        else "Accessibility Off",
-                        color = if (accessibilityConnected) green else Color.Gray,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    TextButton(onClick = { openAccessibilitySettings() }) {
-                        Text("Permission")
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = cardColor
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text("AI Voice", color = cyan)
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedVoice == "MAYA",
+                                onClick = {
+                                    voiceEngine.stop()
+                                    selectedVoice = "MAYA"
+                                },
+                                label = { Text("MAYA") }
+                            )
+                            FilterChip(
+                                selected = selectedVoice == "BRO",
+                                onClick = {
+                                    voiceEngine.stop()
+                                    selectedVoice = "BRO"
+                                },
+                                label = { Text("BRO") }
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = language == "bn-IN",
+                                onClick = { language = "bn-IN" },
+                                enabled = !speechBusy,
+                                label = { Text("বাংলা") }
+                            )
+                            FilterChip(
+                                selected = language == "hi-IN",
+                                onClick = { language = "hi-IN" },
+                                enabled = !speechBusy,
+                                label = { Text("हिंदी") }
+                            )
+                            FilterChip(
+                                selected = language == "en-IN",
+                                onClick = { language = "en-IN" },
+                                enabled = !speechBusy,
+                                label = { Text("English") }
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Voice Reply",
+                                color = Color.White,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = voiceEnabled,
+                                onCheckedChange = { voiceEnabled = it }
+                            )
+                        }
+
+                        Row {
+                            TextButton(
+                                enabled = !speechBusy && !isLoading,
+                                onClick = {
+                                    stopBackground()
+                                    voiceEngine.setVoice(selectedVoice)
+                                    val sample = when (language) {
+                                        "hi-IN" -> "नमस्ते बॉस, मैं $selectedVoice हूँ।"
+                                        "en-IN" -> "Hello Boss, I am $selectedVoice."
+                                        else -> "হ্যালো Boss, আমি $selectedVoice।"
+                                    }
+                                    voiceEngine.speak(sample)
+                                }
+                            ) {
+                                Text("Test Voice")
+                            }
+
+                            TextButton(
+                                onClick = { voiceEngine.stop() }
+                            ) {
+                                Text("Stop")
+                            }
+                        }
+                    }
+                }
+            }
+
+// END OF PART 3
+
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = cardColor
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Phone Control",
+                                color = cyan,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = controlEnabled,
+                                onCheckedChange = {
+                                    controlEnabled = it
+                                    prefs.edit()
+                                        .putBoolean("phone_control", it)
+                                        .apply()
+                                    if (!it) stopBackground()
+                                }
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (accessibilityConnected)
+                                    "Accessibility Connected"
+                                else "Accessibility Off",
+                                color = if (accessibilityConnected)
+                                    green else Color.Gray,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            TextButton(
+                                onClick = { openAccessibilitySettings() }
+                            ) {
+                                Text("Permission")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = cardColor
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+
+                        Text(
+                            "Background Voice",
+                            color = cyan,
+                            fontSize = 16.sp
+                        )
+
+                        Text(
+                            if (backgroundRequested)
+                                "Start requested - Check notification"
+                            else "Start voice service when needed",
+                            color = Color.Gray,
+                            fontSize = 12.sp
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                enabled = !isLoading &&
+                                    !speechBusy && controlEnabled,
+                                onClick = {
+                                    if (context.checkSelfPermission(
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        checkNotificationPermission()
+                                    } else {
+                                        backgroundPermission.launch(
+                                            Manifest.permission.RECORD_AUDIO
+                                        )
+                                    }
+                                }
+                            ) {
+                                Text("Start")
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    stopBackground()
+                                    messages.add(
+                                        "Bro AI: Background Voice Stop requested."
+                                    )
+                                }
+                            ) {
+                                Text("Stop")
+                            }
+                        }
+
+                        Text(
+                            "Experimental: Hey Bro / Hey Maya",
+                            color = cyan,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
             items(messages) { message ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (message.startsWith("You:"))
-                            Color(0xFF163746)
-                        else cardColor
+                        containerColor =
+                            if (message.startsWith("You:"))
+                                Color(0xFF163746)
+                            else cardColor
                     )
                 ) {
                     Text(
@@ -480,15 +628,19 @@ fun ChatScreen() {
         }
 
         if (speechBusy || isLoading) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     color = cyan,
                     strokeWidth = 2.dp
                 )
+
                 Spacer(Modifier.width(10.dp))
+
                 Text(
-                    text = when {
+                    when {
                         isListening -> "Listening Boss..."
                         speechBusy -> "Recognizing voice..."
                         else -> "Bro AI is thinking..."
@@ -496,10 +648,11 @@ fun ChatScreen() {
                     color = cyan
                 )
             }
-            Spacer(Modifier.height(8.dp))
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             IconButton(
                 enabled = !isLoading,
                 onClick = {
@@ -508,11 +661,10 @@ fun ChatScreen() {
                         speechBusy = false
                         isListening = false
                     } else {
-                        val permission = context.checkSelfPermission(
-                            Manifest.permission.RECORD_AUDIO
-                        )
-
-                        if (permission == PackageManager.PERMISSION_GRANTED) {
+                        if (context.checkSelfPermission(
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                        ) {
                             startVoice()
                         } else {
                             permissionLauncher.launch(
@@ -524,7 +676,7 @@ fun ChatScreen() {
             ) {
                 Icon(
                     Icons.Default.Mic,
-                    contentDescription = "Microphone",
+                    "Microphone",
                     tint = if (speechBusy) Color.Red else cyan
                 )
             }
@@ -545,5 +697,6 @@ fun ChatScreen() {
         }
     }
 }
+
 // END OF CHATSCREEN
 
